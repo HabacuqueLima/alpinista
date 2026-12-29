@@ -567,7 +567,7 @@ addEventListener('keydown',e=>{if(e.key=='Enter'&&E.fase=='sobe'&&e.target.tagNa
 const joga=()=>{ligaSom();ac?.resume();telaIni=false;$('inicio').hidden=$('capa').hidden=$('fim').hidden=true;$('hud').hidden=false;E.fase='sobe';pintaItens()};
 $('denovo').onclick=()=>{novo();joga()};$('prox').onclick=()=>FASES[nf+1]?prepara(nf+1):abrePlacar();$('sair').onclick=$('volta').onclick=()=>inicio();
 // ---------- Escalada completa: melhor tempo de cada fase desde a base
-const relogio=t=>(t/60|0)+':'+String(t%60|0).padStart(2,'0'),limpaEsc=()=>({t:{},id:Date.now().toString(36)});
+const relogio=t=>(t/60|0)+':'+String(t%60|0).padStart(2,'0'),limpaEsc=()=>({t:{},id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)});
 let esc=le('alpinista-escalada');if(!esc?.t)esc=limpaEsc();
 const soma=()=>Object.values(esc.t).reduce((a,b)=>a+b,0),faltam=()=>FASES.map((_,i)=>i).filter(i=>esc.t[i]==null);
 function mostraFim(){const F=$('fim'),c=!!FA.cume;esc.t[nf]=min(esc.t[nf]??1e9,Math.floor(E.tempo));guarda('alpinista-escalada',esc);if(aberta<nf+2)guarda('seis-alturas-aberta',aberta=nf+2);
@@ -575,12 +575,23 @@ function mostraFim(){const F=$('fim'),c=!!FA.cume;esc.t[nf]=min(esc.t[nf]??1e9,M
  $('nums').hidden=c;$('cumeinfo').hidden=!c;$('prox').textContent=c?'Ver placar':'Próxima fase';
  if(c){const f=faltam();$('rtotal').textContent=f.length?'Total até aqui':'Tempo total da montanha';$('total').textContent=relogio(soma());$('parciais').innerHTML=FASES.map((_,i)=>`<div><span>${i+1}</span>${esc.t[i]==null?'–':relogio(esc.t[i])}</div>`).join('');$('salvar').hidden=f.length>0||esc.salvo;$('falta').textContent=f.length?`Falta o tempo ${f.length>1?'das fases':'da fase'} ${f.map(i=>i+1).join(', ').replace(/, (\d)$/,' e $1')}. Suba o que falta para entrar no placar.`:'';$('nome').value=le('alpinista-nome')||''}
  F.hidden=false;$('hud').hidden=true;$('prox').focus({preventScroll:true})}
-// ---------- Placar: hoje guardado neste aparelho. Para o placar de todos (Cloudflare), basta trocar ler e gravar.
-const PLACAR={async ler(){return(le('alpinista-placar')||[]).filter(p=>p&&p.t>0).sort((a,b)=>a.t-b.t).slice(0,10)},async gravar(p){const l=[...await this.ler(),p].sort((a,b)=>a.t-b.t).slice(0,10);guarda('alpinista-placar',l);return l.some(q=>q.id===p.id)}};
+// ---------- Placar de todos (functions/api/placar.js). Onde não houver servidor, vale o deste aparelho.
+const PLACAR={deTodos:false,
+ async pede(o){let r,d;try{const c=new AbortController(),k=setTimeout(()=>c.abort(),8000);r=await fetch('api/placar',{...o,signal:c.signal});d=await r.json();clearTimeout(k)}catch(e){}
+  if(d&&(r.ok||r.status==400||r.status==422||r.status==403)){if(r.ok&&Array.isArray(d.lista)){this.deTodos=true;guarda('alpinista-online',1)}return d}
+  this.deTodos=false;return le('alpinista-online')?{erro:'rede'}:null},
+ local(){return(le('alpinista-placar')||[]).filter(p=>p&&p.t>0).sort((a,b)=>a.t-b.t).slice(0,10)},
+ async ler(){const d=await this.pede();return d?d:{lista:this.local()}},
+ async gravar(p){const d=await this.pede({method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(p)});if(d)return d;
+  const l=[...this.local(),{nome:p.nome,id:p.id,t:p.tempos.reduce((a,b)=>a+b,0)}].sort((a,b)=>a.t-b.t).slice(0,10);guarda('alpinista-placar',l);return{lista:l,entrou:l.some(q=>q.id===p.id)}}};
 let meu=null;
-async function abrePlacar(){const l=await PLACAR.ler(),o=$('lista');o.textContent='';l.forEach((p,i)=>{const li=document.createElement('li');[i+1,p.nome,relogio(p.t)].forEach((v,k)=>{const e=document.createElement(k==2?'b':'span');e.textContent=v;li.append(e)});if(p.id===meu)li.className='eu';o.append(li)});$('vazio').hidden=l.length>0;$('onde').hidden=!l.length;$('placar').hidden=false;for(const k of['fim','inicio'])$(k).style.visibility='hidden';$('fecha').focus({preventScroll:true})}
-$('verplacar').onclick=abrePlacar;$('fecha').onclick=()=>{$('placar').hidden=true;for(const k of['fim','inicio'])$(k).style.visibility=''};
-$('salvar').onsubmit=async e=>{e.preventDefault();const nome=$('nome').value.trim().slice(0,16);if(!nome){$('nome').focus();return}guarda('alpinista-nome',nome);meu=esc.id;const entrou=await PLACAR.gravar({nome,t:soma(),id:esc.id});esc.salvo=true;guarda('alpinista-escalada',esc);$('salvar').hidden=true;$('falta').textContent=entrou?'Seu tempo está no placar.':'Tempo registrado, mas fora dos dez melhores.';document.activeElement?.blur();abrePlacar()};
+async function abrePlacar(dado){if(!dado?.lista){$('lista').textContent='';$('vazio').hidden=true;$('onde').hidden=false;$('onde').textContent='Buscando os tempos';mostraPlacar();dado=await PLACAR.ler()}const l=dado.lista||[],o=$('lista');o.textContent='';l.forEach((p,i)=>{const li=document.createElement('li');[i+1,p.nome,relogio(p.t)].forEach((v,k)=>{const e=document.createElement(k==2?'b':'span');e.textContent=v;li.append(e)});if(p.id===meu)li.className='eu';o.append(li)});$('vazio').hidden=l.length>0||!!dado.erro;$('onde').hidden=!l.length&&!dado.erro;$('onde').textContent=dado.erro?'Não consegui buscar o placar. Confira a internet e tente de novo.':PLACAR.deTodos?'Placar de todos':'Placar deste aparelho';if(!$('placar').hidden||dado.novo)mostraPlacar()}
+function mostraPlacar(){$('placar').hidden=false;for(const k of['fim','inicio'])$(k).style.visibility='hidden';$('fecha').focus({preventScroll:true})}
+$('verplacar').onclick=()=>abrePlacar();$('fecha').onclick=()=>{$('placar').hidden=true;for(const k of['fim','inicio'])$(k).style.visibility=''};
+$('salvar').onsubmit=async e=>{e.preventDefault();const nome=$('nome').value.trim().slice(0,16);if(!nome||$('gravar').disabled){$('nome').focus();return}
+ const quem=esc,tempos=FASES.map((_,i)=>esc.t[i]);$('gravar').disabled=true;$('falta').textContent='Salvando';const d=await PLACAR.gravar({id:quem.id,nome,tempos});$('gravar').disabled=false;
+ if(d.erro){$('falta').textContent=d.erro=='nome'?'Esse nome não pode entrar no placar. Escolha outro.':d.erro=='rede'?'Não consegui salvar. Confira a internet e tente de novo.':'Esse tempo não pôde entrar no placar.';if(d.erro=='nome')$('nome').focus();return}
+ meu=quem.id;guarda('alpinista-nome',nome);quem.salvo=true;if(quem===esc)guarda('alpinista-escalada',esc);$('salvar').hidden=true;$('falta').textContent=d.entrou?'Seu tempo está no placar.':'Tempo registrado, mas fora dos dez melhores.';document.activeElement?.blur();if(!$('fim').hidden)abrePlacar({...d,novo:1})};
 $('nome').addEventListener('keydown',e=>e.stopPropagation());
 $('som').onclick=()=>{mudo=!mudo;if(sg)sg.gain.value=mudo?0:.7;$('ondas').style.display=mudo?'none':'';$('som').setAttribute('aria-label',mudo?'Ligar som':'Desligar som')};
 document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
